@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <title>AI Job Finder & Matcher</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body {
+      background-color: #f8f9fa;
+    }
+
+    .score-cell {
+      font-weight: bold;
+      color: #0d6efd;
+    }
+
+    .keywords {
+      font-size: 0.9rem;
+      color: #555;
+    }
+
+    #progress-log {
+      background: #000;
+      color: #0f0;
+      font-family: monospace;
+      padding: 10px;
+      min-height: 100px;
+      max-height: 300px;
+      overflow-y: auto;
+      border-radius: 5px;
+      margin-bottom: 20px;
+      white-space: pre-wrap;
+    }
+
+    .synopsis {
+      font-style: italic;
+      color: #333;
+      margin-bottom: 8px;
+      display: block;
+    }
+
+    .missing-skills {
+      color: #dc3545;
+      font-weight: bold;
+    }
+
+    ul.why-list {
+      padding-left: 20px;
+      margin-bottom: 0;
+    }
+
+    #tailoredContent {
+      width: 100%;
+      height: 400px;
+      font-family: monospace;
+      font-size: 0.9rem;
+      background-color: #f8f9fa;
+      border: 1px solid #dee2e6;
+      padding: 10px;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container py-4">
+    <h2 class="text-center mb-4">AI Job Finder & Matcher</h2>
+
+    <div class="card p-4 mb-4">
+      <form id="uploadForm" enctype="multipart/form-data">
+        <div class="input-group">
+          <input class="form-control" type="file" id="resumeInput" name="resume" accept=".pdf" required>
+          <button class="btn btn-primary" type="submit" id="submitBtn">Upload & Start Search</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="progress-container" style="display:none;">
+      <h5>Real-time Logs:</h5>
+      <div id="progress-log"></div>
+    </div>
+
+    <div id="results-area" style="display:none;">
+      <h4 class="mb-3">Results</h4>
+      <div class="table-responsive">
+        <table class="table table-striped table-bordered bg-white">
+          <thead class="table-primary text-center align-middle">
+            <tr>
+              <th>#</th>
+              <th width="15%">Title</th>
+              <th width="15%">Company</th>
+              <th width="10%">Posted</th>
+              <th width="8%">Score</th>
+              <th>AI Analysis</th>
+              <th width="8%">Apply</th>
+            </tr>
+          </thead>
+          <tbody id="jobsBody">
+            <!-- Rows will be injected here -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  </div>
+
+  <!-- Tailor Resume Modal -->
+  <div class="modal fade" id="tailorModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">✨ Tailored Resume</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div id="tailorLoading" class="text-center py-5" style="display:none;">
+            <div class="spinner-border text-primary" role="status"></div>
+            <p class="mt-2">Generating optimized resume with Gemini AI...</p>
+          </div>
+          <textarea id="tailoredContent" readonly></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          <button type="button" class="btn btn-primary" onclick="copyTailoredText()">Copy to Clipboard</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    let currentResumeFile = "";
+
+    document.getElementById('uploadForm').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const fileInput = document.getElementById('resumeInput');
+      if (!fileInput.files[0]) return;
+
+      const formData = new FormData();
+      formData.append('resume', fileInput.files[0]);
+
+      const logDiv = document.getElementById('progress-log');
+      const progressContainer = document.getElementById('progress-container');
+      const resultsArea = document.getElementById('results-area');
+      const submitBtn = document.getElementById('submitBtn');
+
+      progressContainer.style.display = 'block';
+      resultsArea.style.display = 'none';
+      logDiv.innerHTML = "Starting connection...\n";
+      submitBtn.disabled = true;
+
+      try {
+        const response = await fetch('/', {
+          method: 'POST',
+          body: formData
+        });
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+
+          // Process buffer line by line
+          const lines = buffer.split('\n\n');
+          buffer = lines.pop(); // Keep last incomplete chunk
+
+          for (const line of lines) {
+            if (line.startsWith('data: LOG: ')) {
+              const msg = line.replace('data: LOG: ', '').trim();
+              logDiv.innerHTML += msg + "\n";
+              logDiv.scrollTop = logDiv.scrollHeight; // Auto-scroll
+            } else if (line.startsWith('data: RESULT: ')) {
+              const jsonStr = line.replace('data: RESULT: ', '').trim();
+              renderTable(JSON.parse(jsonStr));
+            } else if (line.startsWith('data: META: ')) {
+              const metaStr = line.replace('data: META: ', '').trim();
+              const meta = JSON.parse(metaStr);
+              if (meta.resume_file) currentResumeFile = meta.resume_file;
+            }
+          }
+        }
+      } catch (err) {
+        logDiv.innerHTML += "\nERROR: " + err.message;
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    function renderTable(jobs) {
+      const tbody = document.getElementById('jobsBody');
+      const resultsArea = document.getElementById('results-area');
+      tbody.innerHTML = '';
+
+      if (!jobs || jobs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center">No jobs found.</td></tr>';
+        resultsArea.style.display = 'block';
+        return;
+      }
+
+      jobs.forEach((j, index) => {
+        let whyList = '';
+        if (j.why_match && Array.isArray(j.why_match)) {
+          whyList = '<ul class="why-list">' + j.why_match.map(item => `<li>${item}</li>`).join('') + '</ul>';
+        }
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td class="text-center">${index + 1}</td>
+            <td><strong>${j.title}</strong></td>
+            <td>${j.company}</td>
+            <td class="text-center">${j.time_posted}</td>
+            <td class="text-center score-cell">${j.score}</td>
+            <td class="keywords">
+                ${j.synopsis ? `<span class="synopsis">"${j.synopsis}"</span>` : ''}
+                ${whyList}
+                ${j.missing_skills && j.missing_skills !== '-' ? `<div class="mt-2"><span class="missing-skills">Missing:</span> ${j.missing_skills}</div>` : ''}
+            </td>
+            <td class="text-center">
+                <a class="btn btn-success btn-sm mb-1 w-100" target="_blank" href="${j.link}">Apply</a>
+                <button class="btn btn-outline-primary btn-sm w-100" onclick="openTailorModal('${j.link}')">✨ Tailor</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+      });
+      resultsArea.style.display = 'block';
+    }
+
+    // Tailor Resume Logic
+    const tailorModal = new bootstrap.Modal(document.getElementById('tailorModal'));
+    const tailorContent = document.getElementById('tailoredContent');
+    const tailorLoading = document.getElementById('tailorLoading');
+
+    async function openTailorModal(jobLink) {
+      if (!currentResumeFile) {
+        alert("Resume file not found. Please upload a resume first.");
+        return;
+      }
+
+      tailorContent.value = "";
+      tailorContent.style.display = "none";
+      tailorLoading.style.display = "block";
+      tailorModal.show();
+
+      try {
+        const res = await fetch('/tailor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            resume_filename: currentResumeFile,
+            job_link: jobLink
+          })
+        });
+        const data = await res.json();
+
+        tailorLoading.style.display = "none";
+        tailorContent.style.display = "block";
+
+        if (data.error) {
+          tailorContent.value = "Error: " + data.error;
+        } else {
+          tailorContent.value = data.tailored_resume;
+        }
+
+      } catch (e) {
+        tailorLoading.style.display = "none";
+        tailorContent.style.display = "block";
+        tailorContent.value = "Error: " + e.message;
+      }
+    }
+
+    function copyTailoredText() {
+      tailorContent.select();
+      document.execCommand("copy");
+      alert("Resume copied to clipboard!");
+    }
+  </script>
+</body>
+
+</html>
